@@ -160,29 +160,38 @@ class UnifiDelegate :
 		except Exception as e :
 			self.log.error(e)
 
-	def add_record(self,name,address,port) :
-		port = int(port)
+	def add_record(self,name,address,dst_port,fwd_port=None) :
+		dst_port = int(dst_port)
+		fwd_port = dst_port if fwd_port is None else int(fwd_port)
 		try :
 			payload = {
 			'enabled': True,
 			'pfwd_interface': 'wan',
 			'name': UNIFI_PREFIX + name,
-			'dst_port': port,
+			'dst_port': dst_port,
 			'fwd': address,
-			'fwd_port': port,
+			'fwd_port': fwd_port,
 			'src': 'any',
 			'proto': 'tcp_udp',
 			'site_id': self.site_id
 			}
 			enable = self.session.post(self.conf['UNIFI_URL'] + '/api/s/' + self.conf['UNIFI_SITE'] + '/rest/portforward/',verify=False,json=payload)
 			if enable.status_code != 200 :
-                                self.log.error('Unable to remove record: ' + str(enable.json()))
+				self.log.error('Unable to add record: ' + str(enable.json()))
 		except Exception as e :
 			self.log.error(e)
 
-if __name__ == '__main__':
+if __name__ == '__main__' :
 
 	# Configuration loading and parsing
+	def parse_port(port_str) :
+		"""Parses a port forward directive to source/destination ports."""
+		port_str = str(port_str)
+		if ':' in port_str :
+			parts = port_str.split(':', 1)
+			return int(parts[0]), int(parts[1])
+		return int(port_str), int(port_str)
+
 	def load_config(path):
 		"""Parses a CNF file for CertSync and appends a pipeline to the object's run stack."""
 		# Parse CNF file
@@ -270,18 +279,20 @@ if __name__ == '__main__':
 				if not args.dry_run :
 					unifidelegate.remove_record(record['_id'])
 			# Remove if record is different
-			if record_name in current_conf_names and (str(record['fwd']) != str(config[record_name]['address']) or  str(record['dst_port']) != str(config[record_name]['port'])) :
+			cfg_dst_port, cfg_fwd_port = parse_port(config[record_name]['port'])
+			if record_name in current_conf_names and (str(record['fwd']) != str(config[record_name]['address']) or str(record['dst_port']) != str(cfg_dst_port) or str(record['fwd_port']) != str(cfg_fwd_port)) :
 				logging.info(f'Updating forward record for {record_name}')
 				if not args.dry_run :
 					unifidelegate.remove_record(record['_id'])
-					unifidelegate.add_record(record_name,config[record_name]['address'],config[record_name]['port'])
+					unifidelegate.add_record(record_name,config[record_name]['address'],cfg_dst_port,cfg_fwd_port)
 					current_conf_names.remove(record_name)
 		# Enable new rules
 		for name in current_conf_names :
 			if name not in [r['name'].replace(UNIFI_PREFIX, '') for r in records] :
 				logging.info(f'Adding Unifi record for {name}')
 				if not args.dry_run :
-					unifidelegate.add_record(name,config[name]['address'],config[name]['port'])
+					dst_port, fwd_port = parse_port(config[name]['port'])
+					unifidelegate.add_record(name,config[name]['address'],dst_port,fwd_port)
 		logging.info('Finished with Unifi')
 	else :
 		logging.info('Skipping Unifi.')
